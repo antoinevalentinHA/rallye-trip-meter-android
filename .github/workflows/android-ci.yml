@@ -5,12 +5,20 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de préversion à publier (ex. v0.3.1-preview). Vide : contrôles et artefact seulement."
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # L'événement fait partie du groupe : un push ne peut pas annuler une publication.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -39,3 +47,75 @@ jobs:
           name: rallye-trip-meter-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+  # Publication durable (les artefacts Actions expirent). Uniquement à la demande,
+  # depuis main, et avec l'APK produit par le job de contrôles ci-dessus.
+  prerelease:
+    name: Publish GitHub pre-release
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash # active pipefail
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.release_tag }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+      README_URL: ${{ github.server_url }}/${{ github.repository }}/blob/${{ inputs.release_tag }}/README.md
+    steps:
+      - name: Check tag
+        run: |
+          # Le suffixe -preview est imposé : une version terrain-validée ne passe pas par ici.
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]; then
+            echo "::error::Tag invalide : format attendu vX.Y.Z-preview"
+            exit 1
+          fi
+          # Un tag existant désignerait un autre commit que celui compilé ici.
+          if [ -n "$(git ls-remote --tags "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$TAG")" ]; then
+            echo "::error::Le tag $TAG existe déjà"
+            exit 1
+          fi
+
+      - name: Download APK built by this run
+        uses: actions/download-artifact@v4
+        with:
+          name: rallye-trip-meter-debug-apk
+          path: apk
+
+      - name: Verify APK
+        run: |
+          APK="rallye-trip-meter-$TAG.apk"
+          mv apk/app-debug.apk "$APK"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+          "$BUILD_TOOLS/aapt2" dump badging "$APK" | tee badging.txt
+          grep -q "^package: name='fr.arsenal.rallyetripmeter'" badging.txt
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: Create pre-release
+        run: |
+          APK="rallye-trip-meter-$TAG.apk"
+          cat > notes.md <<EOF
+          Préversion **preview** : utilisable, mais **validation terrain finale (P6.a) non encore faite**. La précision métrologique n'est **pas certifiée**.
+
+          - **APK** : \`$APK\` (Android 9 ou plus, build debug)
+          - **Commit compilé** : [\`$GITHUB_SHA\`]($COMMIT_URL)
+          - **Contrôles et build** : [exécution Android CI]($RUN_URL)
+          - **SHA-256** : \`$(cut -d ' ' -f 1 "$APK.sha256")\`
+
+          Installation : voir [README, section « Installer l'APK »]($README_URL#installer-lapk). Une version déjà installée doit d'abord être désinstallée : la signature debug change à chaque build.
+          EOF
+          gh release create "$TAG" "$APK" "$APK.sha256" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Rallye Trip Meter $TAG" \
+            --notes-file notes.md
+
+      - name: Check tag points to built commit
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
