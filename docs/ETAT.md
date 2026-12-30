@@ -4,8 +4,10 @@
 > à venir. Les `README.md` (racine et `docs/`) pointent ici plutôt que de dupliquer.
 > Non normative — en cas de désaccord, les contrats de `docs/contrats/` font foi.
 
-**Tag courant : `v0.3.0-preview`** — utilisable, validé sur appareil ; validation
-terrain finale non encore faite.
+**Tag courant : `v0.3.1-preview`** — utilisable ; validation terrain finale non
+encore faite. Code applicatif identique à `v0.3.0-preview`, validé sur appareil ;
+seule la distribution change (APK publié en
+[GitHub Release de préversion](https://github.com/antoinevalentinHA/rallye-trip-meter-android/releases/tag/v0.3.1-preview)).
 
 ## Livré et validé sur appareil
 
@@ -42,7 +44,7 @@ terrain finale non encore faite.
 ## Prochains jalons possibles
 
 - Après P6.a vert : première version **terrain-validée** (tag sans suffixe
-  `-preview`, éventuelle release GitHub avec APK).
+  `-preview`, éventuelle release GitHub avec APK, hors statut préversion).
 - Éventuelle **V2 de relecture** avec fond de carte (chantier distinct, à cadrer ;
   ajouterait réseau et licence de tuiles).
 
